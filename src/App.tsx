@@ -22,7 +22,7 @@ export default function App() {
   const [selectedTechnique, setSelectedTechnique] =
     useState<TechniqueDefinition["id"]>("point");
   const [selectedCardId, setSelectedCardId] = useState("gold-guardian");
-  const [power, setPower] = useState(72);
+  const [lastPower, setLastPower] = useState(0);
   const [aim, setAim] = useState<Point2D>(initialAim);
   const [showRules, setShowRules] = useState(false);
   const [state, setState] = useState(() =>
@@ -31,7 +31,6 @@ export default function App() {
 
   const map = catalog.maps[state.mapId];
   const npc = catalog.npcs[state.npcId];
-  const selectedCard = catalog.cards[selectedCardId];
   const terrainAdvantage = useMemo(() => seamFactor(aim, map), [aim, map]);
 
   const restart = (
@@ -40,6 +39,7 @@ export default function App() {
     nextMap = selectedMapId,
   ) => {
     setAim(initialAim);
+    setLastPower(0);
     setSelectedCardId("gold-guardian");
     setState(createDemoMatch(nextRaise, nextNpc, nextMap));
   };
@@ -59,16 +59,18 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [map, state]);
 
-  const attack = () => {
+  const attackWithGesture = (target: Point2D, gesturePower: number) => {
     if (state.turn !== "player" || !selectedCardId) return;
+    setAim(target);
+    setLastPower(Math.round(gesturePower * 100));
     const result = resolveAttack(
       state,
       {
         side: "player",
         techniqueId: selectedTechnique,
         attackCardId: selectedCardId,
-        target: aim,
-        power: power / 100,
+        target,
+        power: gesturePower,
       },
       catalog,
       map,
@@ -116,6 +118,8 @@ export default function App() {
             cards={catalog.cards}
             aim={aim}
             onAimChange={setAim}
+            canAttack={state.turn === "player" && Boolean(selectedCardId)}
+            onSwipeAttack={attackWithGesture}
           />
 
           <div className="scene-status">
@@ -131,7 +135,11 @@ export default function App() {
           </div>
 
           <div className="aim-hint">
-            <span>移动鼠标或手指选择落点</span>
+            <span>
+              {state.turn === "player"
+                ? "按住场地并滑向目标，松开出手"
+                : "等待对手完成回合"}
+            </span>
             <strong>
               地形机会：
               {terrainAdvantage > 0.6
@@ -201,33 +209,23 @@ export default function App() {
             </div>
           </section>
 
-          <section className="control-section power-control">
+          <section className="control-section gesture-control">
             <div className="section-heading">
-              <span>力度</span>
-              <strong>{power}%</strong>
+              <span>滑动出手</span>
+              <strong>{lastPower > 0 ? `上次 ${lastPower}%` : "等待手势"}</strong>
             </div>
-            <input
-              type="range"
-              min="35"
-              max="100"
-              value={power}
-              onChange={(event) => setPower(Number(event.target.value))}
-              disabled={state.turn !== "player"}
-              aria-label="出手力度"
-            />
+            <div className="gesture-instruction">
+              <span className="gesture-finger">●</span>
+              <span className="gesture-arrow">⟶</span>
+              <span>滑得越远，力度越大；松手位置就是落点</span>
+            </div>
           </section>
 
-          <button
-            className="attack-button"
-            onClick={state.turn === "finished" ? () => restart() : attack}
-            disabled={state.turn === "npc" || (!selectedCard && state.turn !== "finished")}
-          >
-            {state.turn === "finished"
-              ? "再来一局"
-              : state.turn === "npc"
-                ? "对手出手中…"
-                : `用「${catalog.techniques[selectedTechnique].name}」出手`}
-          </button>
+          {state.turn === "finished" && (
+            <button className="attack-button" onClick={() => restart()}>
+              再来一局
+            </button>
+          )}
 
           <section className="match-settings">
             <label>
@@ -276,8 +274,9 @@ export default function App() {
             <span className="eyebrow">Demo 规则</span>
             <h2>把底池里的圆卡全部打翻</h2>
             <ol>
-              <li>移动准星，优先瞄准圆卡边缘或砖缝。</li>
-              <li>选择点、削、拍以及攻击卡和力度。</li>
+              <li>选择点、削、拍以及本回合使用的攻击卡。</li>
+              <li>在场地上按住并滑向目标，松手位置决定落点。</li>
+              <li>滑动距离决定力度，滑得越远，出手力度越大。</li>
               <li>成功翻面可收走卡片，并继续出手。</li>
               <li>失手后交换回合；加注模式下攻击卡会留在底池。</li>
               <li>底池清空时，获得卡片更多的一方获胜。</li>

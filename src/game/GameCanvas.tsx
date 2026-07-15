@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { PointerEventTypes } from "@babylonjs/core/Events/pointerEvents";
@@ -13,6 +13,7 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Scene } from "@babylonjs/core/scene";
 import type { CardDefinition, MapDefinition, MatchState, Point2D } from "./types";
+import { calculateSwipePower, MIN_SWIPE_DISTANCE } from "./gesture";
 
 interface GameCanvasProps {
   map: MapDefinition;
@@ -20,6 +21,17 @@ interface GameCanvasProps {
   cards: Record<string, CardDefinition>;
   aim: Point2D;
   onAimChange: (point: Point2D) => void;
+  canAttack: boolean;
+  onSwipeAttack: (target: Point2D, power: number) => void;
+}
+
+interface GestureVisual {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  currentX: number;
+  currentY: number;
+  power: number;
 }
 
 function createCardMesh(
@@ -102,14 +114,24 @@ export function GameCanvas({
   cards,
   aim,
   onAimChange,
+  canAttack,
+  onSwipeAttack,
 }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<Scene | null>(null);
   const meshesRef = useRef(new Map<string, TransformNode>());
   const markerRef = useRef<Mesh | null>(null);
   const aimCallbackRef = useRef(onAimChange);
+  const swipeCallbackRef = useRef(onSwipeAttack);
+  const canAttackRef = useRef(canAttack);
+  const currentAimRef = useRef(aim);
+  const activeGestureRef = useRef<GestureVisual | null>(null);
+  const [gesture, setGesture] = useState<GestureVisual | null>(null);
 
   aimCallbackRef.current = onAimChange;
+  swipeCallbackRef.current = onSwipeAttack;
+  canAttackRef.current = canAttack;
+  currentAimRef.current = aim;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -142,7 +164,6 @@ export function GameCanvas({
     camera.panningSensibility = 0;
     camera.wheelPrecision = 45;
     camera.pinchPrecision = 120;
-    camera.attachControl(canvas, true);
 
     new HemisphericLight("soft-light", new Vector3(0, 1, 0), scene).intensity = 0.78;
     const sunlight = new DirectionalLight(
@@ -208,23 +229,89 @@ export function GameCanvas({
     marker.material = markerMaterial;
     marker.isPickable = false;
 
-    scene.onPointerObservable.add((pointerInfo) => {
-      if (
-        pointerInfo.type !== PointerEventTypes.POINTERMOVE &&
-        pointerInfo.type !== PointerEventTypes.POINTERDOWN
-      ) {
-        return;
-      }
+    const updateAimFromPointer = () => {
       const pick = scene.pick(scene.pointerX, scene.pointerY, (mesh) =>
         Boolean(mesh.metadata?.aimSurface),
       );
-      if (!pick?.hit || !pick.pickedPoint) return;
+      if (!pick?.hit || !pick.pickedPoint) return null;
       const point = {
         x: Math.max(-map.size / 2, Math.min(map.size / 2, pick.pickedPoint.x)),
         z: Math.max(-map.size / 2, Math.min(map.size / 2, pick.pickedPoint.z)),
       };
       marker.position.set(point.x, 0.16, point.z);
+      currentAimRef.current = point;
       aimCallbackRef.current(point);
+      return point;
+    };
+
+    scene.onPointerObservable.add((pointerInfo) => {
+      const event = pointerInfo.event as PointerEvent;
+      const rect = canvas.getBoundingClientRect();
+      const localX = event.clientX - rect.left;
+      const localY = event.clientY - rect.top;
+
+      if (pointerInfo.type === PointerEventTypes.POINTERDOWN) {
+        updateAimFromPointer();
+        if (!canAttackRef.current) return;
+        canvas.setPointerCapture?.(event.pointerId);
+        const nextGesture: GestureVisual = {
+          pointerId: event.pointerId,
+          startX: localX,
+          startY: localY,
+          currentX: localX,
+          currentY: localY,
+          power: 0.35,
+        };
+        activeGestureRef.current = nextGesture;
+        setGesture(nextGesture);
+        return;
+      }
+
+      if (pointerInfo.type === PointerEventTypes.POINTERMOVE) {
+        updateAimFromPointer();
+        const active = activeGestureRef.current;
+        if (!active || active.pointerId !== event.pointerId) return;
+        const swipeDistance = Math.hypot(
+          localX - active.startX,
+          localY - active.startY,
+        );
+        const nextGesture = {
+          ...active,
+          currentX: localX,
+          currentY: localY,
+          power: calculateSwipePower(
+            swipeDistance,
+            Math.min(rect.width, rect.height),
+          ),
+        };
+        activeGestureRef.current = nextGesture;
+        setGesture(nextGesture);
+        marker.scaling.setAll(0.9 + nextGesture.power * 0.35);
+        return;
+      }
+
+      if (
+        pointerInfo.type === PointerEventTypes.POINTERUP ||
+        pointerInfo.type === PointerEventTypes.POINTERDOUBLETAP
+      ) {
+        const active = activeGestureRef.current;
+        if (!active || active.pointerId !== event.pointerId) return;
+        const swipeDistance = Math.hypot(
+          localX - active.startX,
+          localY - active.startY,
+        );
+        const power = calculateSwipePower(
+          swipeDistance,
+          Math.min(rect.width, rect.height),
+        );
+        updateAimFromPointer();
+        activeGestureRef.current = null;
+        setGesture(null);
+        marker.scaling.setAll(1);
+        if (swipeDistance >= MIN_SWIPE_DISTANCE && canAttackRef.current) {
+          swipeCallbackRef.current(currentAimRef.current, power);
+        }
+      }
     });
 
     engine.runRenderLoop(() => scene.render());
@@ -234,6 +321,8 @@ export function GameCanvas({
     return () => {
       window.removeEventListener("resize", resize);
       meshesRef.current.clear();
+      activeGestureRef.current = null;
+      setGesture(null);
       markerRef.current = null;
       sceneRef.current = null;
       scene.dispose();
@@ -289,5 +378,42 @@ export function GameCanvas({
     markerRef.current?.position.set(aim.x, 0.16, aim.z);
   }, [aim]);
 
-  return <canvas className="game-canvas" ref={canvasRef} aria-label="圆卡对战场地" />;
+  const trailStyle = gesture
+    ? ({
+        "--trail-x": `${gesture.startX}px`,
+        "--trail-y": `${gesture.startY}px`,
+        "--trail-length": `${Math.hypot(
+          gesture.currentX - gesture.startX,
+          gesture.currentY - gesture.startY,
+        )}px`,
+        "--trail-angle": `${Math.atan2(
+          gesture.currentY - gesture.startY,
+          gesture.currentX - gesture.startX,
+        )}rad`,
+      } as CSSProperties)
+    : undefined;
+
+  return (
+    <div className={`canvas-interaction ${canAttack ? "can-swipe" : ""}`}>
+      <canvas
+        className="game-canvas"
+        ref={canvasRef}
+        aria-label="在场地上按住并滑动，松开后打出圆卡"
+      />
+      {gesture && (
+        <>
+          <div className="gesture-trail" style={trailStyle} />
+          <div
+            className="gesture-power"
+            style={{
+              left: gesture.currentX,
+              top: gesture.currentY,
+            }}
+          >
+            {Math.round(gesture.power * 100)}%
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
