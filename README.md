@@ -56,4 +56,8 @@ src/
 
 ## 部署
 
-推送到 `main` 分支后，GitHub Actions 会构建并部署到 GitHub Pages。
+构建并发布到 GitHub Pages 的 `gh-pages` 分支：
+
+```bash
+npm run deploy
+```
