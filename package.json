@@ -1,0 +1,32 @@
+{
+  "name": "round-card-game",
+  "version": "0.1.0",
+  "description": "一款可以在桌面和手机浏览器游玩的童年打圆卡 PVE 游戏",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "babylonjs",
+    "round-card",
+    "web-game"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@babylonjs/core": "^9.16.2",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.1.4",
+    "vitest": "^4.1.10"
+  }
+}
